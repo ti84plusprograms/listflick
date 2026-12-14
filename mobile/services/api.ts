@@ -20,6 +20,7 @@ import type { RecheckListingRequest, RecheckListingResponse } from "@/types/api"
 
 import { getAuth, getIdToken } from '@react-native-firebase/auth';
 import { getDeveloperNotionMode, getEffectiveAIProvider, getSelectedAIProvider } from "./storage";
+import { notionSyncRequestFlag } from "../utils/notionSyncState";
 import { authDebugLog, authDebugWarn } from "../utils/authDebug";
 import { clearSignedImageUrlCacheForItem } from "../utils/signedImageUrlCache";
 import { getProviderApiKey, isAIProvider, type AIProvider } from "./aiCredentials";
@@ -461,7 +462,7 @@ export async function saveItemListing(
     "Save failed",
     {
       ...payload,
-      notion_sync_enabled: await getDeveloperNotionMode(),
+      notion_sync_enabled: notionSyncRequestFlag(__DEV__, await getDeveloperNotionMode()),
     }
   );
   clearSignedImageUrlCacheForItem(itemId);
@@ -516,7 +517,7 @@ export async function retryNotionSync(
     `/api/items/${itemId}/notion/retry`,
     "POST",
     "Retry sync failed",
-    { notion_sync_enabled: await getDeveloperNotionMode() }
+    { notion_sync_enabled: notionSyncRequestFlag(__DEV__, await getDeveloperNotionMode()) }
   );
 }
 
