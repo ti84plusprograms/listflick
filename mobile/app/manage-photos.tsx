@@ -19,6 +19,7 @@ import { AuthenticatedImage } from "../components/AuthenticatedImage";
 import { ListingVideoPlayer } from "../components/media/ListingVideoPlayer";
 import { PhotoViewer } from "../components/managePhotos/PhotoViewer";
 import { ApiError, deleteItemVideo, replaceItemImages, uploadItemVideo } from "../services/api";
+import { shrinkVideoForNotion } from "../services/videoCompression";
 import { invalidateAuthenticatedImageUri } from "../services/imageRetrieval";
 import {
   getDraftListingEdits,
@@ -109,6 +110,7 @@ export default function ManagePhotosScreen() {
     [imageUris, imageQualityFeedback]
   );
   const [saving, setSaving] = useState(false);
+  const [preparingVideo, setPreparingVideo] = useState(false);
   const [selectedPhotoKey, setSelectedPhotoKey] = useState<string | null>(null);
   const [imageStates, setImageStates] = useState<Record<string, PhotoLoadState>>({});
   const [retryAttempts, setRetryAttempts] = useState<Record<string, number>>({});
@@ -222,14 +224,19 @@ export default function ManagePhotosScreen() {
       return;
     }
     const notice = addVideoNotice(video);
-    updatePhotos({
-      video: {
+    setPreparingVideo(true);
+    try {
+      // Small enough for Notion's 5 MB per-file limit, so the video syncs with the listing.
+      const shrunk = await shrinkVideoForNotion({
         uri: asset.uri,
         durationSeconds: (asset.duration ?? 0) / 1000,
         mimeType: videoMimeType(asset.uri, asset.mimeType),
         sizeBytes: asset.fileSize ?? undefined,
-      },
-    });
+      });
+      updatePhotos({ video: shrunk });
+    } finally {
+      setPreparingVideo(false);
+    }
     if (notice) Alert.alert("One video per listing", notice);
   };
 
@@ -503,7 +510,12 @@ export default function ManagePhotosScreen() {
             <Text style={styles.videoTitle}>Video</Text>
             {video && <Text style={styles.videoDuration}>{formatVideoDuration(video.durationSeconds)}</Text>}
           </View>
-          {video ? (
+          {preparingVideo ? (
+            <View style={styles.addVideoBox}>
+              <ActivityIndicator color={theme.colors.textSecondary} />
+              <Text style={styles.videoActionText}>Preparing video...</Text>
+            </View>
+          ) : video ? (
             <>
               <ListingVideoPlayer uri={video.uri} style={styles.videoPlayer} />
               <View style={styles.videoActions}>
@@ -537,9 +549,9 @@ export default function ManagePhotosScreen() {
       {/* Bottom Bar */}
       <View style={styles.bottomBar}>
         <Pressable
-          style={[styles.primaryButton, saving && styles.primaryButtonDisabled]}
+          style={[styles.primaryButton, (saving || preparingVideo) && styles.primaryButtonDisabled]}
           onPress={savePhotos}
-          disabled={saving}
+          disabled={saving || preparingVideo}
           accessibilityLabel={saving ? "Saving photos" : "Save photo changes"}
         >
           <Text style={styles.primaryButtonText}>{saving ? "Saving..." : "Done"}</Text>

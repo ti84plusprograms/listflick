@@ -1,5 +1,4 @@
 import { CameraType, CameraView, useCameraPermissions, useMicrophonePermissions } from "expo-camera";
-import { File } from "expo-file-system";
 import * as ImagePicker from "expo-image-picker";
 import * as Sharing from "expo-sharing";
 import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
@@ -25,6 +24,7 @@ import { CameraPreview } from "../components/camera/CameraPreview";
 import { PhotoManager } from "../components/camera/PhotoManager";
 import { ListingVideoPlayer } from "../components/media/ListingVideoPlayer";
 import { extractVideoFrames, videoPosterUri } from "../services/videoFrames";
+import { localFileSize, shrinkVideoForNotion } from "../services/videoCompression";
 import type { ListingVideo } from "../types/listing";
 import {
   MAX_VIDEO_BYTES,
@@ -54,21 +54,13 @@ import { providerDisplayName } from "../utils/aiSettingsState";
 // Leave room under the upload limit for the container and the frames sent alongside.
 const MAX_RECORDING_BYTES = MAX_VIDEO_BYTES - 5 * 1024 * 1024;
 
-function recordedFileSize(uri: string): number | undefined {
-  try {
-    const size = new File(uri).size;
-    return typeof size === "number" && size > 0 ? size : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 export default function CameraScreen() {
   const params = useLocalSearchParams<{ openPicker?: string }>();
   const cameraRef = useRef<CameraView>(null);
   const openedPickerFromParam = useRef(false);
   const [permission, requestPermission] = useCameraPermissions();
   const [capturing, setCapturing] = useState(false);
+  const [preparingVideo, setPreparingVideo] = useState(false);
   const [imageUris, setImageUris] = useState<string[]>([]);
   const [facing, setFacing] = useState<CameraType>("back");
   const [flashEnabled, setFlashEnabled] = useState(false);
@@ -194,10 +186,17 @@ export default function CameraScreen() {
       Alert.alert("Video too large", VIDEO_TOO_LARGE_MESSAGE);
       return;
     }
-    const posterUri = await videoPosterUri(next.uri, next.durationSeconds);
-    const notice = addVideoNotice(videoRef.current, pickedCount);
-    setVideo({ ...next, posterUri: posterUri ?? undefined });
-    if (notice) Alert.alert("One video per listing", notice);
+    setPreparingVideo(true);
+    try {
+      // Small enough for Notion's 5 MB per-file limit, so the video syncs with the listing.
+      const shrunk = await shrinkVideoForNotion(next);
+      const posterUri = await videoPosterUri(shrunk.uri, shrunk.durationSeconds);
+      const notice = addVideoNotice(videoRef.current, pickedCount);
+      setVideo({ ...shrunk, posterUri: posterUri ?? undefined });
+      if (notice) Alert.alert("One video per listing", notice);
+    } finally {
+      setPreparingVideo(false);
+    }
   }, []);
 
   const startRecording = async () => {
@@ -220,7 +219,7 @@ export default function CameraScreen() {
             uri: recorded.uri,
             durationSeconds: Math.min(durationSeconds, MAX_VIDEO_SECONDS),
             mimeType: videoMimeType(recorded.uri),
-            sizeBytes: recordedFileSize(recorded.uri),
+            sizeBytes: localFileSize(recorded.uri),
           });
         }
       } catch {
@@ -411,8 +410,8 @@ export default function CameraScreen() {
           <Pressable
             onPress={() => void goToProcessing(imageUris)}
             accessibilityLabel="Analyze selected photos"
-            style={[styles.topBarButton, { marginLeft: 12 }, (!hasMedia || startingProcessing || recordingSeconds !== null) && { opacity: 0.5 }]}
-            disabled={!hasMedia || startingProcessing || recordingSeconds !== null}
+            style={[styles.topBarButton, { marginLeft: 12 }, (!hasMedia || startingProcessing || recordingSeconds !== null || preparingVideo) && { opacity: 0.5 }]}
+            disabled={!hasMedia || startingProcessing || recordingSeconds !== null || preparingVideo}
           >
             {startingProcessing ? (
               <ActivityIndicator size="small" color={theme.colors.textPrimary} />
@@ -494,10 +493,15 @@ export default function CameraScreen() {
             <Pressable
               style={styles.captureButton}
               onPress={recordingSeconds === null ? () => void startRecording() : stopRecording}
+              disabled={preparingVideo}
               accessibilityRole="button"
-              accessibilityLabel={recordingSeconds === null ? "Record video" : "Stop recording"}
+              accessibilityLabel={preparingVideo ? "Preparing video" : recordingSeconds === null ? "Record video" : "Stop recording"}
             >
-              <View style={recordingSeconds === null ? styles.recordInner : styles.recordStop} />
+              {preparingVideo ? (
+                <ActivityIndicator color={theme.colors.textPrimary} />
+              ) : (
+                <View style={recordingSeconds === null ? styles.recordInner : styles.recordStop} />
+              )}
             </Pressable>
           ) : (
             <Pressable
