@@ -82,6 +82,7 @@ import {
   type ListingSnapshot,
   snapshotFromListing,
   snapshotsEqual,
+  withMediaBaseline,
 } from "../utils/inventorySyncState";
 import { saveListingMediaToLibrary } from "../services/imageDownload";
 import {
@@ -181,7 +182,10 @@ export default function ReviewScreen() {
             setNotionPageUrl(storedItem.notionPageUrl);
           }
           if (storedItem.lastSyncedSnapshot) {
-            savedSnapshotRef.current = storedItem.lastSyncedSnapshot;
+            savedSnapshotRef.current = withMediaBaseline(
+              storedItem.lastSyncedSnapshot,
+              snapshotFromListing(loadedListing),
+            );
           }
         }
 
@@ -202,7 +206,10 @@ export default function ReviewScreen() {
           setQuestions(listingQuestionsFromListing(item.listing));
           if (item.status === "saved") {
             setInventoryStatus("saved");
-            savedSnapshotRef.current ??= snapshotFromListing(loadedListing);
+            const loadedSnapshot = snapshotFromListing(loadedListing);
+            savedSnapshotRef.current = savedSnapshotRef.current
+              ? withMediaBaseline(savedSnapshotRef.current, loadedSnapshot)
+              : loadedSnapshot;
           }
           if (item.notion_sync?.status === "synced" && item.notion_sync?.page_id) {
             setNotionPageUrl(item.notion_sync.page_url ?? null);
@@ -244,7 +251,7 @@ export default function ReviewScreen() {
     } else if (inventoryStatus === "dirty") {
       setInventoryStatus("saved");
     }
-  }, [listing.title, listing.description, listing.category, listing.condition, listing.activePrice, inventoryStatus, listing.itemId, initialListing.itemId]);
+  }, [listing.title, listing.description, listing.category, listing.condition, listing.activePrice, listing.imageUris, listing.video, inventoryStatus, listing.itemId, initialListing.itemId]);
 
   const localImageUris = useMemo(() => {
     const uris = listing.imageUris ?? [];
