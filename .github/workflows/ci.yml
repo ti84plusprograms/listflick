@@ -24,6 +24,36 @@ jobs:
       - run: pip install -r requirements.txt
       - run: pytest -q
 
+  backend-image:
+    name: Backend Docker image
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: docker build -t listflick-api backend
+      - name: Start the server and check its health
+        run: |
+          docker run -d --name api --network host \
+            -e DATABASE_URL=postgresql://postgres@127.0.0.1:5432/postgres \
+            listflick-api
+          if ! curl --fail --silent --show-error --output /dev/null \
+            --retry 20 --retry-delay 2 --retry-all-errors \
+            http://127.0.0.1:8000/health; then
+            docker logs api
+            exit 1
+          fi
+
   mobile:
     name: Mobile type-check and tests
     runs-on: ubuntu-latest
