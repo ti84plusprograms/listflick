@@ -19,6 +19,7 @@ import { AuthenticatedImage } from "../components/AuthenticatedImage";
 import { ListingVideoPlayer } from "../components/media/ListingVideoPlayer";
 import { PhotoViewer } from "../components/managePhotos/PhotoViewer";
 import { ApiError, deleteItemVideo, replaceItemImages, uploadItemVideo } from "../services/api";
+import { uploadableImageUris } from "../services/photoUpload";
 import { shrinkVideoForNotion } from "../services/videoCompression";
 import { invalidateAuthenticatedImageUri } from "../services/imageRetrieval";
 import {
@@ -46,6 +47,7 @@ import {
 import {
   createManagePhotoEntries,
   nearestViewerPhotoKey,
+  photoListChanged,
   photoLoadStateAfterEnd,
   type ManagePhotoEntry,
   type PhotoLoadState,
@@ -101,6 +103,8 @@ export default function ManagePhotosScreen() {
   const identityRef = useRef(useListingIdentity());
   identityRef.current = useListingIdentity();
   const { imageUris, imageQualityFeedback, video } = useListingPhotos();
+  // The photos as the server holds them, in order, when this screen opened.
+  const openedImageUrisRef = useRef(imageUris);
   // What the backend has, so Done knows whether to upload or remove the video.
   const savedVideoRef = useRef<ListingVideo | null | undefined>(undefined);
   if (savedVideoRef.current === undefined) savedVideoRef.current = video ?? listing.video ?? null;
@@ -271,11 +275,14 @@ export default function ManagePhotosScreen() {
     if (saving || photos.length === 0) return;
     setSaving(true);
     try {
-      const imageUris = photos.map((photo) => photo.uri);
+      let imageUris = photos.map((photo) => photo.uri);
       const itemId = identityRef.current.itemId ?? listing.itemId;
-      const result = itemId
-        ? await replaceItemImages(itemId, imageUris)
-        : null;
+      let result: Awaited<ReturnType<typeof replaceItemImages>> | null = null;
+      if (itemId && photoListChanged(imageUris, openedImageUrisRef.current)) {
+        imageUris = await uploadableImageUris(imageUris, itemId, openedImageUrisRef.current);
+        result = await replaceItemImages(itemId, imageUris);
+        openedImageUrisRef.current = imageUris;
+      }
       // One video per listing: upload a new or replaced video, or remove a deleted one.
       let savedVideo = video ?? null;
       const videoChange = itemId ? videoChanged(savedVideoRef.current, video) : null;

@@ -51,3 +51,35 @@ export function viewerPageKeyAfterMomentum(
 export function photoLoadStateAfterEnd(state: PhotoLoadState | undefined): PhotoLoadState {
   return state === "error" ? "error" : "loaded";
 }
+
+/** True when the photo list (including its order, which sets the cover) differs. */
+export function photoListChanged(current: string[], opened: string[]): boolean {
+  return current.length !== opened.length || current.some((uri, index) => uri !== opened[index]);
+}
+
+export type PhotoUploadSource = { uri: string } | { download: string };
+
+function isRemotePhotoUri(uri: string): boolean {
+  return uri.startsWith("http://") || uri.startsWith("https://") || uri.startsWith("/");
+}
+
+/**
+ * Where each photo's bytes come from for a re-upload. Server photos are downloaded
+ * first (with sign-in), never sent by link. A local file that is gone is fetched from
+ * its server copy, found by its position when Manage Photos opened, since the server
+ * held the photos in that order.
+ */
+export function photoUploadSources(
+  uris: string[],
+  openedUris: string[],
+  itemId: string,
+  isAvailableLocally: (uri: string) => boolean,
+): PhotoUploadSource[] {
+  return uris.map((uri) => {
+    if (isRemotePhotoUri(uri)) return { download: uri };
+    if (isAvailableLocally(uri)) return { uri };
+    const serverIndex = openedUris.indexOf(uri);
+    if (serverIndex >= 0) return { download: `/api/items/${itemId}/image/${serverIndex}` };
+    throw new Error("A photo is no longer on this phone. Remove it and add it again.");
+  });
+}
