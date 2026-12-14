@@ -126,3 +126,15 @@ export function notionSyncPresentation(
     actionLabel: "Try Again",
   };
 }
+
+/**
+ * The Notion request override is a development-only setting: release builds
+ * hide its toggle, so they must not send a value the user cannot see or change.
+ * `undefined` leaves the field out of the request and lets the backend decide.
+ */
+export function notionSyncRequestFlag(
+  isDevelopment: boolean,
+  storedEnabled: boolean,
+): boolean | undefined {
+  return isDevelopment ? storedEnabled : undefined;
+}

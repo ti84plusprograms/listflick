@@ -3,6 +3,7 @@ import {
   notionCapabilityFromHealth,
   notionCapabilitySubtitle,
   notionSyncPresentation,
+  notionSyncRequestFlag,
   shouldShowNotionUi,
 } from "../utils/notionSyncState";
 import { readFileSync } from "node:fs";
@@ -132,6 +133,14 @@ if ((reviewSource.match(/Open in Notion/g) ?? []).length !== 1) {
 }
 if (!apiSource.includes('requestJson("/health", "GET", "Could not check backend capability")')) {
   throw new Error("Mobile API client is missing the health capability request");
+}
+
+deepEqual(notionSyncRequestFlag(true, false), false, "development sends the stored Notion override when it is off");
+deepEqual(notionSyncRequestFlag(true, true), true, "development sends the stored Notion override when it is on");
+deepEqual(notionSyncRequestFlag(false, false), undefined, "release builds never send the hidden Notion override");
+deepEqual(notionSyncRequestFlag(false, true), undefined, "release builds leave Notion sync to the backend");
+if ((apiSource.match(/notion_sync_enabled: notionSyncRequestFlag\(__DEV__, await getDeveloperNotionMode\(\)\)/g) ?? []).length !== 2) {
+  throw new Error("Save and Notion retry requests must send the override only in development builds");
 }
 
 console.log("Notion capability and sync state tests passed.");

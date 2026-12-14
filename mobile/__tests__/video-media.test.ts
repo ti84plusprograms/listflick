@@ -3,6 +3,9 @@ import { resolve } from "node:path";
 
 import {
   MANAGE_VIDEO_NOTE,
+  NOTION_VIDEO_MAX_BYTES,
+  NOTION_VIDEO_TARGET_BYTES,
+  SHRUNK_VIDEO_AUDIO_BITRATE,
   ONE_VIDEO_FIRST_ADDED_NOTICE,
   ONE_VIDEO_REPLACED_NOTICE,
   addVideoNotice,
@@ -17,6 +20,7 @@ import {
   videoChanged,
   videoExtension,
   videoMimeType,
+  videoShrinkPlan,
 } from "../utils/listingVideo";
 import {
   MISSING_PENDING_VIDEO_MESSAGE,
@@ -142,13 +146,35 @@ assertPendingVideoAvailable({ ...video, uploaded: true }, () => false);
 const params = listingWorkspaceToParams({ ...parseListingWorkspaceParams({ itemId: "item-1" }), video: backend });
 equal(parseListingWorkspaceParams(params).video, backend, "video round-trips through route params");
 
+
+// Videos are shrunk on the phone so Notion's 5 MB per-file limit (free plan) takes them.
+equal(NOTION_VIDEO_MAX_BYTES, 5 * 1024 * 1024, "Notion free-plan file limit");
+equal(NOTION_VIDEO_TARGET_BYTES < NOTION_VIDEO_MAX_BYTES, true, "shrink target leaves headroom under Notion's limit");
+equal(videoShrinkPlan(14, 3 * 1024 * 1024), null, "a clip already under the target is left alone");
+const fitsTarget = (plan: { bitrate: number } | null, seconds: number) =>
+  plan !== null && ((plan.bitrate + SHRUNK_VIDEO_AUDIO_BITRATE) * seconds) / 8 <= NOTION_VIDEO_TARGET_BYTES;
+const pencil = videoShrinkPlan(14.4, 6_898_944);
+equal(fitsTarget(pencil, 14.4), true, "a 14 s, 6.9 MB clip is sized to fit the target");
+equal(pencil?.maxSize, 1280, "short clips keep 720p");
+const minute = videoShrinkPlan(60, undefined);
+equal(fitsTarget(minute, 60), true, "a 60 s clip of unknown size is sized to fit the target");
+equal(minute?.maxSize, 960, "long clips drop to 540p so the lower bitrate still looks sharp");
+equal(videoShrinkPlan(0, undefined), minute, "unknown duration is treated as the longest allowed clip");
+equal(videoShrinkPlan(5, 8 * 1024 * 1024)?.bitrate, 2_500_000, "very short clips are capped at 2.5 Mbps");
+equal(
+  (videoShrinkPlan(30, 9 * 1024 * 1024, 2)?.bitrate ?? Infinity) < (videoShrinkPlan(30, 9 * 1024 * 1024)?.bitrate ?? 0),
+  true,
+  "the retry uses a lower bitrate",
+);
+equal(videoShrinkPlan(30, 3 * 1024 * 1024, 2) !== null, true, "the retry always compresses");
+
 // Source wiring.
 const camera = read("../app/camera.tsx");
 for (const expected of [
   'mediaTypes: ["images", "videos"]',
   "maxDuration: MAX_VIDEO_SECONDS,",
   "maxFileSize: MAX_RECORDING_BYTES,",
-  "sizeBytes: recordedFileSize(recorded.uri),",
+  "sizeBytes: localFileSize(recorded.uri),",
   "recordingBusy.current = true;",
   "stopRecording()",
   "useMicrophonePermissions",
@@ -213,5 +239,10 @@ equal(Boolean(pluginOptions("expo-video")), true, "expo-video plugin configured"
 const pkg = JSON.parse(read("../package.json")) as { dependencies: Record<string, string> };
 equal(Boolean(pkg.dependencies["expo-video"]), true, "expo-video dependency");
 equal(Boolean(pkg.dependencies["expo-video-thumbnails"]), true, "expo-video-thumbnails dependency");
+
+const shrinkService = read("../services/videoCompression.ts");
+expectIncludes(shrinkService, 'compressionMethod: "manual"', "Video shrink service");
+expectIncludes(read("../app/camera.tsx"), "await shrinkVideoForNotion(", "Camera");
+expectIncludes(read("../app/manage-photos.tsx"), "await shrinkVideoForNotion(", "Manage Photos");
 
 console.log("video media tests passed");

@@ -18,6 +18,38 @@ export const MARKETPLACE_PHOTOS_HINT = (count: number) =>
 export const MARKETPLACE_VIDEO_HINT = "Add it with Marketplace's 'Add video' button, not in the photos.";
 export const VIDEO_TOO_LARGE_MESSAGE = "That video is over 100 MB. Record a shorter clip or trim it first.";
 
+/** Notion's per-file upload limit on free workspaces; bigger videos are skipped by the sync. */
+export const NOTION_VIDEO_MAX_BYTES = 5 * 1024 * 1024;
+/** What a shrunk video aims for: under Notion's limit with room for bitrate overshoot. */
+export const NOTION_VIDEO_TARGET_BYTES = Math.floor(4.5 * 1024 * 1024);
+/** The compressor always encodes audio as 128 kbps AAC. */
+export const SHRUNK_VIDEO_AUDIO_BITRATE = 128_000;
+const SHRUNK_VIDEO_MAX_BITRATE = 2_500_000;
+const SHRUNK_VIDEO_MIN_BITRATE = 250_000;
+const SHRUNK_VIDEO_RETRY_FACTOR = 0.7;
+
+/**
+ * Compression settings that bring a clip under NOTION_VIDEO_TARGET_BYTES, or null when
+ * it is already small enough. The video bitrate is the size budget spread over the
+ * clip's length; long clips also drop to 540p so the lower bitrate stays sharp.
+ * Attempt 2 is a retry after the first result came out too large: always compress,
+ * at a lower bitrate.
+ */
+export function videoShrinkPlan(
+  durationSeconds: number,
+  sizeBytes: number | undefined,
+  attempt: 1 | 2 = 1,
+): { bitrate: number; maxSize: number } | null {
+  if (attempt === 1 && sizeBytes !== undefined && sizeBytes > 0 && sizeBytes <= NOTION_VIDEO_TARGET_BYTES) {
+    return null;
+  }
+  const seconds = Number.isFinite(durationSeconds) && durationSeconds > 0 ? durationSeconds : MAX_VIDEO_SECONDS;
+  const budget = (NOTION_VIDEO_TARGET_BYTES * 8) / seconds - SHRUNK_VIDEO_AUDIO_BITRATE;
+  const scaled = attempt === 2 ? budget * SHRUNK_VIDEO_RETRY_FACTOR : budget;
+  const bitrate = Math.floor(Math.min(SHRUNK_VIDEO_MAX_BITRATE, Math.max(SHRUNK_VIDEO_MIN_BITRATE, scaled)));
+  return { bitrate, maxSize: bitrate >= 1_200_000 ? 1280 : 960 };
+}
+
 const VIDEO_EXTENSIONS: Record<string, string> = {
   mp4: "video/mp4",
   mov: "video/quicktime",

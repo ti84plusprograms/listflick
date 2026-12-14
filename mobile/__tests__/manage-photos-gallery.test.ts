@@ -3,6 +3,8 @@ import { resolve } from "node:path";
 
 import {
   createManagePhotoEntries,
+  photoListChanged,
+  photoUploadSources,
   nearestViewerPhotoKey,
   photoLoadStateAfterEnd,
   viewerPageKeyAfterMomentum,
@@ -185,5 +187,38 @@ equal(
 );
 equal(viewerSource.includes("resizeMode=\"contain\""), true, "viewer shows the complete photo");
 equal(viewerSource.includes("Photo {selectedIndex + 1} of {photos.length}"), true, "viewer reports position");
+
+// Done re-uploads photos only when they changed, and never by a server link
+// (iOS would fetch it without sign-in and upload the error page as a "photo").
+equal(photoListChanged(["a", "b"], ["a", "b"]), false, "same photos are unchanged");
+equal(photoListChanged(["b", "a"], ["a", "b"]), true, "reordered photos changed");
+equal(photoListChanged(["a"], ["a", "b"]), true, "a removed photo changed");
+equal(photoListChanged(["a", "b", "c"], ["a", "b"]), true, "an added photo changed");
+
+const server0 = "https://api.example/api/items/item-1/image/0";
+const server1 = "https://api.example/api/items/item-1/image/1";
+const sources = photoUploadSources(
+  [server1, "file:///new.jpg", server0, "file:///gone.jpg"],
+  [server0, server1, "file:///gone.jpg"],
+  "item-1",
+  (uri) => uri === "file:///new.jpg",
+);
+equal(JSON.stringify(sources), JSON.stringify([
+  { download: server1 },
+  { uri: "file:///new.jpg" },
+  { download: server0 },
+  { download: "/api/items/item-1/image/2" },
+]), "server photos are downloaded, local files used, and a missing local file comes from its server copy");
+let missingError = "";
+try {
+  photoUploadSources(["file:///lost.jpg"], [], "item-1", () => false);
+} catch (error) {
+  missingError = error instanceof Error ? error.message : String(error);
+}
+equal(missingError.includes("no longer on this phone"), true, "a lost new photo explains what to do");
+
+const manageSource = readFileSync(resolve(__dirname, "../app/manage-photos.tsx"), "utf8");
+equal(manageSource.includes("photoListChanged(imageUris, openedImageUrisRef.current)"), true, "Done skips the photo upload when nothing changed");
+equal(manageSource.includes("await uploadableImageUris("), true, "Done downloads server photos before re-uploading");
 
 console.log("Manage Photos gallery tests passed.");
