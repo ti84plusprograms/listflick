@@ -163,17 +163,22 @@ equal(
   "review screen keeps the overflow progress indicator mounted while saving",
 );
 equal(
-  reviewScreenSource.includes('{savingPhotos ? saveMediaLabel(Boolean(listing.video), true) : "Listing Preview"}'),
+  reviewScreenSource.includes("const mediaBusy = savingPhotos || preparingShare !== null"),
+  true,
+  "saving and preparing a share both count as busy",
+);
+equal(
+  /\{savingPhotos\s*\? saveMediaLabel\(Boolean\(listing\.video\), true\)/.test(reviewScreenSource),
   true,
   "review screen also exposes save progress outside the overflow menu",
 );
 equal(
-  reviewScreenSource.includes("if (!savingPhotos) setShowOverflow(false)"),
+  reviewScreenSource.includes("if (!mediaBusy) setShowOverflow(false)"),
   true,
   "review screen prevents dismissing the only visible progress indicator during a save",
 );
 equal(
-  reviewScreenSource.includes("disabled={saving || savingPhotos}"),
+  reviewScreenSource.includes("disabled={saving || mediaBusy}"),
   true,
   "review screen prevents other overflow actions from hiding progress while photos save",
 );
