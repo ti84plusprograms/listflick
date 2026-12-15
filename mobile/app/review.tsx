@@ -8,7 +8,6 @@ import {
   Platform,
   Pressable,
   ScrollView,
-  Share,
   StyleSheet,
   Text,
   View,
@@ -72,6 +71,7 @@ import {
   buildBackendListingSavePayload,
   buildSavedListing,
   formatMoney,
+  listingShareText,
 } from "../utils/reviewListing";
 import {
   useListingWorkspaceActions,
@@ -85,6 +85,13 @@ import {
   withMediaBaseline,
 } from "../utils/inventorySyncState";
 import { saveListingMediaToLibrary } from "../services/imageDownload";
+import {
+  openListingShare,
+  openVideoShare,
+  prepareShareFiles,
+  unloadedPhotosMessage,
+  type PreparedShareFiles,
+} from "../services/listingShare";
 import {
   listingVideoFromItem,
   manageMediaLabel,
@@ -127,6 +134,8 @@ export default function ReviewScreen() {
 
   const [saving, setSaving] = useState(false);
   const [savingPhotos, setSavingPhotos] = useState(false);
+  const [preparingShare, setPreparingShare] = useState<"photos" | "video" | null>(null);
+  const mediaBusy = savingPhotos || preparingShare !== null;
   const [showOverflow, setShowOverflow] = useState(false);
   const [inventoryStatus, setInventoryStatus] = useState<InventorySyncState>(
     params.savedId ? "saved" : "unsaved"
@@ -507,14 +516,78 @@ export default function ReviewScreen() {
     setShowOverflow(false);
   };
 
-  const handleShareToChat = async () => {
-    const text = `${listing.title}\n\n${listing.description}`;
+  const openShare = async (open: () => Promise<void>, errorMessage: string) => {
     try {
-      await Share.share({ message: text });
-    } catch (error) {
-      Alert.alert("Error", "Could not share listing.");
+      await open();
+    } catch {
+      Alert.alert("Could Not Share", errorMessage);
     }
+  };
+
+  const shareListing = async (photoUris: string[]) => {
+    if (savingPhotos || preparingShare) return;
+    const openWith = (files: string[]) =>
+      openShare(
+        () => openListingShare({ title: listing.title, text: listingShareText(listing), files }),
+        "Your listing text was copied, so you can paste it. Save the photos to add them yourself.",
+      );
+    let prepared: PreparedShareFiles = { files: [], failedUris: photoUris };
+    if (Platform.OS === "web") {
+      prepared = { files: [], failedUris: [] };
+    } else {
+      setPreparingShare("photos");
+      try {
+        prepared = await prepareShareFiles(photoUris, "photo");
+      } catch {
+        // Nothing could be prepared; offer the same choices as failed downloads.
+      } finally {
+        setPreparingShare(null);
+      }
+    }
+    if (!mountedRef.current) return;
     setShowOverflow(false);
+    if (prepared.failedUris.length === 0) {
+      await openWith(prepared.files);
+      return;
+    }
+    const noneReady = prepared.files.length === 0;
+    Alert.alert(
+      noneReady ? "Photos Not Ready" : "Some Photos Not Ready",
+      `${unloadedPhotosMessage(prepared.failedUris.length, photoUris.length)} Check your connection and try again.`,
+      [
+        { text: "Cancel", style: "cancel" },
+        { text: noneReady ? "Share Text Only" : "Share Without Them", onPress: () => void openWith(prepared.files) },
+        {
+          text: "Try Again",
+          onPress: () => {
+            prepared.failedUris.forEach(invalidateAuthenticatedImageUri);
+            void shareListing(photoUris);
+          },
+        },
+      ],
+    );
+  };
+
+  const shareVideo = async (videoUri: string) => {
+    if (savingPhotos || preparingShare) return;
+    setPreparingShare("video");
+    let file: string | undefined;
+    try {
+      file = (await prepareShareFiles([videoUri], "video")).files[0];
+    } catch {
+      // Handled below, the same as a failed download.
+    } finally {
+      setPreparingShare(null);
+    }
+    if (!mountedRef.current) return;
+    setShowOverflow(false);
+    if (!file) {
+      invalidateAuthenticatedImageUri(videoUri);
+      Alert.alert("Video Not Ready", "The video could not be loaded. Check your connection and try again.");
+      return;
+    }
+    const videoFile = file;
+    await openShare(() => openVideoShare(videoFile), "Save the video and add it from your camera roll instead.");
   };
 
   const runSavePhotos = async (urisToSave: string[], videoUri?: string | null) => {
@@ -587,9 +660,11 @@ export default function ReviewScreen() {
     ? (listing.video.uri.startsWith("/") ? imageUrl(listing.video.uri) : listing.video.uri)
     : null;
 
+  const listingPhotoUris = () =>
+    localImageUris.map((uri, index) => resolveImageUri(uri, listing.itemId, index) ?? uri);
+
   const handleSavePhotos = () => {
-    const targetUris = localImageUris.map((uri, index) => resolveImageUri(uri, listing.itemId, index) ?? uri);
-    void runSavePhotos(targetUris, videoSaveUri);
+    void runSavePhotos(listingPhotoUris(), videoSaveUri);
   };
 
   const openNotionPage = async () => {
@@ -664,12 +739,16 @@ export default function ReviewScreen() {
           <Text style={styles.headerButtonText}>Back</Text>
         </Pressable>
         <Text style={styles.headerTitle} accessibilityLiveRegion="polite">
-          {savingPhotos ? saveMediaLabel(Boolean(listing.video), true) : "Listing Preview"}
+          {savingPhotos
+            ? saveMediaLabel(Boolean(listing.video), true)
+            : preparingShare
+              ? `Preparing ${preparingShare === "video" ? "Video" : "Photos"}...`
+              : "Listing Preview"}
         </Text>
         <Pressable
           onPress={() => setShowOverflow(!showOverflow)}
           style={styles.headerButtonRight}
-          disabled={savingPhotos}
+          disabled={mediaBusy}
           accessibilityLabel="More listing actions"
         >
           <Ionicons name="ellipsis-horizontal" size={24} color={theme.colors.textPrimary} />
@@ -784,22 +863,47 @@ export default function ReviewScreen() {
           style={styles.overflowOverlay}
           accessible={false}
           onPress={() => {
-            if (!savingPhotos) setShowOverflow(false);
+            if (!mediaBusy) setShowOverflow(false);
           }}
         >
           <View style={styles.overflowMenu}>
-            <Pressable style={styles.overflowItem} onPress={handleCopyText} disabled={savingPhotos}>
+            <Pressable style={styles.overflowItem} onPress={handleCopyText} disabled={mediaBusy}>
               <Ionicons name="copy-outline" size={20} color={theme.colors.textPrimary} />
               <Text style={styles.overflowItemText}>Copy Listing Text</Text>
             </Pressable>
-            <Pressable style={styles.overflowItem} onPress={handleShareToChat} disabled={savingPhotos}>
-              <Ionicons name="share-outline" size={20} color={theme.colors.textPrimary} />
-              <Text style={styles.overflowItemText}>Share to Chat</Text>
-            </Pressable>
             <Pressable
-              style={[styles.overflowItem, savingPhotos && { opacity: 0.5 }]}
+              style={[styles.overflowItem, mediaBusy && { opacity: 0.5 }]}
+              onPress={() => void shareListing(listingPhotoUris())}
+              disabled={mediaBusy}
+              accessibilityLabel="Share Listing"
+              accessibilityHint="Shares the text and photos. The text is also copied."
+            >
+              <Ionicons name="share-outline" size={20} color={theme.colors.textPrimary} />
+              <View style={styles.overflowItemBody}>
+                <Text style={styles.overflowItemText}>
+                  {preparingShare === "photos" ? "Preparing Photos..." : "Share Listing"}
+                </Text>
+                <Text style={styles.overflowItemNote}>
+                  Text and photos. The text is also copied, so paste it if an app leaves it out.
+                </Text>
+              </View>
+            </Pressable>
+            {videoSaveUri && Platform.OS !== "web" && (
+              <Pressable
+                style={[styles.overflowItem, mediaBusy && { opacity: 0.5 }]}
+                onPress={() => void shareVideo(videoSaveUri)}
+                disabled={mediaBusy}
+              >
+                <Ionicons name="videocam-outline" size={20} color={theme.colors.textPrimary} />
+                <Text style={styles.overflowItemText}>
+                  {preparingShare === "video" ? "Preparing Video..." : "Share Video"}
+                </Text>
+              </Pressable>
+            )}
+            <Pressable
+              style={[styles.overflowItem, mediaBusy && { opacity: 0.5 }]}
               onPress={handleSavePhotos}
-              disabled={savingPhotos}
+              disabled={mediaBusy}
               accessibilityLabel="Save Photos to Device"
             >
               <Ionicons
@@ -816,7 +920,7 @@ export default function ReviewScreen() {
               <Pressable
                 style={styles.overflowItem}
                 onPress={handleDiscard}
-                disabled={saving || savingPhotos}
+                disabled={saving || mediaBusy}
               >
                 <Ionicons name="trash-outline" size={20} color="#E53E3E" />
                 <Text style={[styles.overflowItemText, { color: "#E53E3E" }]}>Discard Listing</Text>
@@ -1092,6 +1196,15 @@ const styles = themedStyles(() => StyleSheet.create({
     fontSize: 15,
     fontWeight: "500",
     color: theme.colors.textPrimary,
+  },
+  overflowItemBody: {
+    flexShrink: 1,
+    maxWidth: 220,
+    gap: 2,
+  },
+  overflowItemNote: {
+    fontSize: 12,
+    color: theme.colors.textSecondary,
   },
   overflowItemDisabled: {
     opacity: 0.7,

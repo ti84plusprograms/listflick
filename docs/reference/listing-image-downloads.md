@@ -84,3 +84,19 @@ Errors are classified into explicit, user-safe categories:
    - *Zero saved:* "No photos could be saved. Check your connection and try again." with options `[Cancel, Try Again]`.
 4. **Deduplication and cache refresh on retry:** When the user taps **Try Again**, the caller filters the batch to only the failed URIs (`urisToSave[f.index]`). It first invalidates cached protected-image resolutions for authentication and download failures. Photos that were successfully saved on the previous attempt are **not** re-saved, preventing duplicate images in the device library.
 5. **Web platform guard:** Saving photos is explicitly not supported on web; mobile callers check `Platform.OS === "web"` and present an explanatory alert without requesting native permissions.
+
+## Sharing a listing
+
+The Review screen overflow menu has two share actions, both backed by `mobile/services/listingShare.ts`:
+
+- **Share Listing** opens one system share sheet with the title and description plus every photo, cover first.
+- **Share Video** (only when the listing has a video) shares the video on its own. Photos and a video in one Android share use a generic file type that fewer apps accept.
+
+How it works:
+
+1. `prepareShareFiles` downloads server photos with the same authenticated resolver as above, or copies photos that are still on the phone, into `Paths.cache/listing-share`. `react-native-share` can only share files from the cache on Android, and the file extension decides the type the other app sees.
+2. The listing text is copied to the clipboard before the sheet opens. The receiving app decides whether to keep text that arrives with photos, and some drop it.
+3. The files are left in place after sharing because the other app may still be reading them. The next share clears the folder.
+4. If some photos can't be loaded, the user can try again, share without them, or cancel.
+
+The share result is ignored on purpose: `react-native-share` 12.3.1 can report "cancelled" on Android after a successful share.
