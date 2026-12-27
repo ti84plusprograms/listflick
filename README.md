@@ -1,5 +1,7 @@
 # ListFlick
 
+[![CI](https://github.com/ti84plusprograms/listflick/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/ti84plusprograms/listflick/actions/workflows/ci.yml)
+
 Mobile-first app that turns item photos into polished resale listing drafts
 for online marketplaces. The workflow is:
 
